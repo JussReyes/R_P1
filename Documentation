@@ -1,0 +1,46 @@
+# Esquema de datos en Redis
+
+Todas las claves usan el prefijo `rp:`.
+
+## Claves
+
+| Clave | Tipo | Contenido |
+|---|---|---|
+| `rp:cache:e:<id>` | Hash | `body` (respuesta serializada), `size` (bytes), `url` |
+| `rp:cache:index` | Sorted set | Los `<id>` de la caché, con el puntaje que decide a quién borrar |
+| `rp:cache:bytes` | String (número) | Bytes totales en uso |
+| `rp:cache:clock` | String (número) | Contador lógico que sube con cada acceso |
+| `rp:apikeys` | Set | Hash SHA-256 de cada API key válida |
+| `rp:user:<usuario>` | Hash | `salt`, `hash` (PBKDF2 de la contraseña) |
+| `rp:session:<sid>` | Hash con expiración | `user`, `created` |
+
+`<id>` es el SHA-256 de `método + host + ruta + query`.
+
+## Algoritmos de reemplazo
+
+Se usa un solo sorted set (`rp:cache:index`). Lo que cambia es el puntaje y la víctima.
+
+| Algoritmo | Puntaje al insertar | Puntaje al acceder | Víctima |
+|---|---|---|---|
+| LRU | clock actual | clock actual | menor puntaje |
+| MRU | clock actual | clock actual | mayor puntaje |
+| FIFO | clock actual | no cambia | menor puntaje |
+| LFU | 1 | suma 1 | menor puntaje |
+| Random | cualquiera | no cambia | uno al azar (`ZRANDMEMBER`) |
+
+## Atomicidad
+
+Cada operación de caché es un script Lua, porque Redis ejecuta un script completo sin interrupciones. Así varias réplicas no se interrumpen.
+
+- `cache_store`: rechaza la entrada si supera el máximo. Si ya existía, resta su tamaño viejo; mientras no haya espacio, borra víctimas según el algoritmo, luego escribe la entrada, suma los bytes y actualiza el índice.
+- `cache_lookup`: lee la entrada y actualiza su puntaje según el algoritmo. Devuelve el contenido o nada (MISS).
+
+## Decisiones
+
+- El tamaño máximo se mide en **bytes** y se configura por variable de entorno.
+- Las entradas de caché **no usan `EXPIRE`** de Redis, para no desactualizar `rp:cache:bytes`.
+- Contraseñas con **PBKDF2-HMAC-SHA256**, sal aleatoria y 100 000 iteraciones o más.
+- Las API keys se guardan **hasheadas**.
+- El ID de sesión son 32 bytes aleatorios en hexadecimal. La cookie lleva `HttpOnly`. El vencimiento se hace con SET ... EX o EXPIRE y se renueva en cada uso.
+- Las reglas de qué hosts y rutas exigen autenticación viven en la **configuración** (ConfigMap), no en Redis.
+- Si Redis está caído, la caché responde MISS y el proxy sigue funcionando sin caché.
