@@ -10,6 +10,8 @@ add_executable(reverse-proxy
     src/main.cpp
     src/http.cpp
     src/proxy.cpp
+    src/thread_pool.cpp
 )
+
 target_include_directories(reverse-proxy PRIVATE include)
 target_link_libraries(reverse-proxy PRIVATE pthread)
