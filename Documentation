@@ -7,7 +7,9 @@ Todas las claves usan el prefijo `rp:`.
 | Clave | Tipo | Contenido |
 |---|---|---|
 | `rp:cache:e:<id>` | Hash | `body` (respuesta serializada), `size` (bytes), `url` |
-| `rp:cache:index` | Sorted set | Los `<id>` de la caché, con el puntaje que decide a quién borrar |
+| `rp:cache:idx:time` | Sorted set | Los `<id>` de la caché, con el puntaje que muestra quién se usó por última vez (para LRU y MRU) |
+| `rp:cache:idx:ins` | Sorted set | Los `<id>` de la caché, con el puntaje que muestra cuándo entró (para FIFO) |
+| `rp:cache:idx:freq` | Sorted set | Los `<id>` de la caché, con el puntaje que muestra cuántas veces se usó (para LFU) |
 | `rp:cache:bytes` | String (número) | Bytes totales en uso |
 | `rp:cache:clock` | String (número) | Contador lógico que sube con cada acceso |
 | `rp:apikeys` | Set | Hash SHA-256 de cada API key válida |
@@ -18,15 +20,14 @@ Todas las claves usan el prefijo `rp:`.
 
 ## Algoritmos de reemplazo
 
-Se usa un solo sorted set (`rp:cache:index`). Lo que cambia es el puntaje y la víctima.
+Cada entrada se registra siempre en tres índices, uno por tipo de ranking, y los tres se mantienen al día en cada operación:
 
-| Algoritmo | Puntaje al insertar | Puntaje al acceder | Víctima |
-|---|---|---|---|
-| LRU | clock actual | clock actual | menor puntaje |
-| MRU | clock actual | clock actual | mayor puntaje |
-| FIFO | clock actual | no cambia | menor puntaje |
-| LFU | 1 | suma 1 | menor puntaje |
-| Random | cualquiera | no cambia | uno al azar (`ZRANDMEMBER`) |
+| Índice | Puntaje | Uso |
+|---|---|---|
+| `rp:cache:idx:time` | cuándo se usó por última vez | LRU (menor) y MRU (mayor) |
+| `rp:cache:idx:ins` | cuándo entró | FIFO (menor) y Random (cualquiera) |
+| `rp:cache:idx:freq` | cuántas veces se usó | LFU (menor) |
+
 
 ## Atomicidad
 

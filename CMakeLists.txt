@@ -12,3 +12,11 @@ target_link_libraries(redis_client PUBLIC ${HIREDIS_LIBRARIES})
 
 add_executable(demo tools/demo.cpp)
 target_link_libraries(demo redis_client)
+
+find_package(OpenSSL REQUIRED)
+
+add_library(cache src/cache.cpp)
+target_link_libraries(cache PUBLIC redis_client OpenSSL::Crypto)
+
+add_executable(cache_demo tools/cache_demo.cpp)
+target_link_libraries(cache_demo cache)
