@@ -1,6 +1,6 @@
 apiVersion: v2
 name: reverse-proxy
-description: A Helm chart for Kubernetes
+description: chart for reverse proxy
 
 # A chart can be either an 'application' or a 'library' chart.
 #
