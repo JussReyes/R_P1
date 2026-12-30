@@ -121,14 +121,62 @@ Con `APIKEY_PROTECTED_ROUTES="api.ejemplo.com/,*/admin"` y `API_KEYS="clave-vali
 | `www.otro.com/admin/panel` | `clave-valida` | Permitida |
 
 
-#### Orden de evaluación en el proxy
-
-La autenticación se evalúa **antes** que la caché. De lo contrario, una respuesta protegida que ya estuviera almacenada en caché podría entregarse a un usuario sin autorización.
-
-
+### Login con sesiones
+ 
+Las rutas de `LOGIN_PROTECTED_ROUTES` exigen una sesión activa. Cada ruta utiliza **un único** mecanismo de protección (API key o login), no ambos.
+ 
+#### Flujo
+ 
+1. Una petición a una ruta protegida sin sesión válida recibe un **302** hacia `LOGIN_PATH?next=<ruta original codificada>`.
+2. `GET LOGIN_PATH` devuelve el formulario HTML.
+3. `POST LOGIN_PATH` recibe `username`, `password` y `next` (`application/x-www-form-urlencoded`):
+   - Si las credenciales son correctas, se crea la sesión en Redis y se responde con un **302** hacia `next`, junto con el encabezado `Set-Cookie`.
+   - Si son incorrectas, se responde **401** con el formulario y un mensaje de error.
+4. En las peticiones siguientes, el cliente envía la cookie; el proxy la valida contra Redis y renueva el vencimiento de la sesión, lo que evita reautenticaciones innecesarias.
+ 
+#### Usuarios (`AUTH_USERS`)
+ 
+Cada usuario tiene la forma `usuario:iteraciones:sal_hex:hash_hex`, y las entradas se separan con comas. La contraseña se protege con **PBKDF2-HMAC-SHA256**, con sal aleatoria de 16 bytes y 100 000 iteraciones. La herramienta `hashpw` genera la entrada:
+ 
+```bash
+printf %s 'clave123' | ./build/hashpw maria
+```
+ 
+El formato `printf %s ... |` evita que la contraseña quede registrada en el historial de la terminal. El nombre de usuario no puede contener `:` ni `,`. Las entradas con formato inválido se ignoran y se informa en la salida de error.
+ 
+#### Sesiones y cookie
+ 
+- El ID de sesión consta de 32 bytes aleatorios en hexadecimal, generados con `RAND_bytes` de OpenSSL.
+- La cookie tiene el nombre de `SESSION_COOKIE_NAME` y los atributos `Path=/`, `HttpOnly`, `SameSite=Lax` y `Max-Age=SESSION_TTL_SECONDS`.
+- La sesión se almacena en `rp:session:<sid>` y su vencimiento se renueva en cada uso.
+ 
+#### Medidas de seguridad
+ 
+- El parámetro `next` solo admite rutas locales. Valores como `//sitio-externo.com` se descartan, pues convertirían el login en una redirección a un sitio ajeno. También se rechazan los caracteres de control, que permitirían inyectar encabezados en `Location`.
+- El valor de `next` se escapa al incluirse en el HTML del formulario.
+- El formato del ID de sesión se valida (64 caracteres hexadecimales) antes de consultar Redis.
+- Un usuario inexistente demora lo mismo que uno existente con contraseña incorrecta, de modo que no puede deducirse qué usuarios existen.
+- Los hashes se comparan en tiempo constante.
+- Si Redis no está disponible, no es posible iniciar sesión ni validar una cookie: todos los usuarios son dirigidos al formulario. La autenticación falla de forma cerrada, a diferencia de la caché.
+ 
+#### Integración con el proxy
+ 
+| Situación | Función del módulo | Respuesta del proxy |
+|---|---|---|
+| Petición a una ruta protegida | `check_login(host, ruta, header Cookie)` | Si devuelve `REDIRECT_TO_LOGIN`: 302 con `Location: login_redirect_url(ruta + query)` |
+| `GET LOGIN_PATH` | `login_page_html(query)` | 200 con el HTML devuelto |
+| `POST LOGIN_PATH` | `login_from_form(cuerpo)` | Si `success`: 302 a `redirect_to` con `Set-Cookie: session_cookie(session_id)`. Si no: 401 con `html` |
+ 
+La ruta `LOGIN_PATH` debe quedar fuera de las rutas protegidas; de lo contrario, ningún usuario podría llegar al formulario.
+ 
+### Orden de evaluación en el proxy
+ 
+La autenticación, ya sea por API key o por sesión, se evalúa **antes** que la caché. De lo contrario, una respuesta protegida que ya estuviera almacenada en caché podría entregarse a un usuario sin autorización.
+ 
 ### Decisiones
-
+ 
 - Las API keys se hashean con SHA-256 y se mantienen en memoria, a partir de `API_KEYS` (Secret).
-- Las contraseñas de los usuarios se protegen con **PBKDF2-HMAC-SHA256**, con sal aleatoria y 100 000 iteraciones o más.
-- El ID de sesión consta de 32 bytes aleatorios en hexadecimal. La cookie incluye el atributo `HttpOnly`. El vencimiento se establece con `SET ... EX` o `EXPIRE` y se renueva en cada uso.
+- Los usuarios se cargan de `AUTH_USERS` (Secret) al iniciar y también se mantienen en memoria; solo las sesiones, que son compartidas entre réplicas, residen en Redis.
+- Las contraseñas de los usuarios se protegen con **PBKDF2-HMAC-SHA256**, con sal aleatoria y 100 000 iteraciones.
+- El vencimiento de la sesión se establece con `EXPIRE` y se renueva en cada uso.
 - Las reglas que determinan qué hosts y rutas exigen autenticación residen en la **configuración** (ConfigMap), y no en Redis.

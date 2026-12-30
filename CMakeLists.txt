@@ -30,3 +30,9 @@ target_link_libraries(auth_demo auth)
 
 add_executable(cache_demo tools/cache_demo.cpp)
 target_link_libraries(cache_demo cache)
+
+add_executable(hashpw tools/hashpw.cpp)
+target_link_libraries(hashpw hash_util)
+
+add_executable(login_demo tools/login_demo.cpp)
+target_link_libraries(login_demo auth)
