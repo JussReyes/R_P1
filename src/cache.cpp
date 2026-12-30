@@ -1,6 +1,6 @@
 #include "cache.h"
-#include <openssl/evp.h>
 #include <cstdlib>
+#include "hash_util.h"
 
 namespace {
 
@@ -12,13 +12,14 @@ const char* kClock   = "rp:cache:clock";
 const char* kAlgo    = "rp:cache:algo";
 
 // KEYS: 1=idx:time 2=idx:ins 3=idx:freq 4=bytes 5=clock 6=algo
-// ARGV: 1=id 2=valor 3=max_bytes 4=url
+// ARGV: 1=id 2=valor 3=max_bytes 4=url 5=ttl_segundos (0 = sin vencimiento)
 const char* kStoreLua = R"LUA(
 local idx_time, idx_ins, idx_freq = KEYS[1], KEYS[2], KEYS[3]
 local bytes_key, clock_key, algo_key = KEYS[4], KEYS[5], KEYS[6]
 local prefix = 'rp:cache:e:'
 local id, body, url = ARGV[1], ARGV[2], ARGV[4]
 local max = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[5])
 local algo = redis.call('GET', algo_key) or 'LRU'
 local size = #body
 
@@ -57,7 +58,9 @@ while used + size > max do
 end
 
 local now = redis.call('INCR', clock_key)
-redis.call('HSET', prefix .. id, 'body', body, 'size', size, 'url', url)
+local exp = 0
+if ttl > 0 then exp = tonumber(redis.call('TIME')[1]) + ttl end
+redis.call('HSET', prefix .. id, 'body', body, 'size', size, 'url', url, 'exp', exp)
 redis.call('ZADD', idx_time, now, id)
 redis.call('ZADD', idx_ins, now, id)
 redis.call('ZADD', idx_freq, 1, id)
@@ -68,13 +71,25 @@ return 1
 // Mismos keys que store. 
 // ARGV: 1=id
 const char* kLookupLua = R"LUA(
-local idx_time, idx_freq, clock_key = KEYS[1], KEYS[3], KEYS[5]
+local idx_time, idx_ins, idx_freq = KEYS[1], KEYS[2], KEYS[3]
+local bytes_key, clock_key = KEYS[4], KEYS[5]
+local prefix = 'rp:cache:e:'
 local id = ARGV[1]
 
-local body = redis.call('HGET', 'rp:cache:e:' .. id, 'body')
+local e = redis.call('HMGET', prefix .. id, 'body', 'exp', 'size')
+local body = e[1]
 if not body then return false end
 
--- Se actualizan siempre, para que cualquier algoritmo tenga su ranking al día
+local exp = tonumber(e[2] or '0')
+if exp > 0 and tonumber(redis.call('TIME')[1]) >= exp then
+  redis.call('DEL', prefix .. id)
+  redis.call('ZREM', idx_time, id)
+  redis.call('ZREM', idx_ins, id)
+  redis.call('ZREM', idx_freq, id)
+  redis.call('DECRBY', bytes_key, tonumber(e[3] or '0'))
+  return false
+end
+
 redis.call('ZADD', idx_time, redis.call('INCR', clock_key), id)
 redis.call('ZINCRBY', idx_freq, 1, id)
 return body
@@ -102,8 +117,11 @@ std::vector<std::string> eval_args(const char* script, const std::vector<std::st
 
 CacheConfig CacheConfig::from_env() {
     CacheConfig c;
-    if (const char* v = std::getenv("CACHE_MAX_BYTES")) c.max_bytes = std::strtoull(v, nullptr, 10);
-    if (const char* v = std::getenv("CACHE_ALGO")) {
+    if (const char* v = std::getenv("CACHE_MAX_SIZE"))
+        c.max_bytes = std::strtoull(v, nullptr, 10);
+    if (const char* v = std::getenv("CACHE_TTL_SECONDS"))
+        c.ttl_seconds = std::atoi(v);
+    if (const char* v = std::getenv("CACHE_ALGORITHM")) {
         std::string s = v;
         if (s == "LFU") c.algo = CacheAlgo::LFU;
         else if (s == "FIFO") c.algo = CacheAlgo::FIFO;
@@ -137,23 +155,12 @@ std::optional<std::string> Cache::lookup(const std::string& id) {
 }
 
 bool Cache::store(const std::string& id, const std::string& url, const std::string& value) {
-    Reply r = redis_.command(eval_args(kStoreLua, {id, value, std::to_string(cfg_.max_bytes), url}));
+    Reply r = redis_.command(eval_args(kStoreLua,
+        {id, value, std::to_string(cfg_.max_bytes), url, std::to_string(cfg_.ttl_seconds)}));
     return r && r->type == REDIS_REPLY_INTEGER && r->integer == 1;
 }
 
 std::string Cache::make_id(const std::string& method, const std::string& host,
                            const std::string& path_query) {
-    std::string in = method + "\n" + host + "\n" + path_query;
-    unsigned char md[EVP_MAX_MD_SIZE];
-    unsigned int len = 0;
-    EVP_Digest(in.data(), in.size(), md, &len, EVP_sha256(), nullptr);
-
-    static const char* hex = "0123456789abcdef";
-    std::string out;
-    out.reserve(len * 2);
-    for (unsigned i = 0; i < len; ++i) {
-        out.push_back(hex[md[i] >> 4]);
-        out.push_back(hex[md[i] & 15]);
-    }
-    return out;
+    return sha256_hex(method + "\n" + host + "\n" + path_query);
 }

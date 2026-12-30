@@ -6,9 +6,10 @@
 enum class CacheAlgo { LRU, LFU, FIFO, MRU, RANDOM };
 
 struct CacheConfig {
-    size_t max_bytes = 10 * 1024 * 1024;   // 10 MiB
-    CacheAlgo algo = CacheAlgo::LRU;
-    static CacheConfig from_env();         // CACHE_MAX_BYTES, CACHE_ALGO
+    size_t max_bytes = 10 * 1024 * 1024; // 10 MiB
+    CacheAlgo algo = CacheAlgo::LRU; // algoritmo por defecto
+    int ttl_seconds = 0; // 0 = las entradas no vencen
+    static CacheConfig from_env(); // CACHE_MAX_SIZE, CACHE_ALGORITHM, CACHE_TTL_SECONDS
 };
 
 class Cache {
