@@ -16,3 +16,5 @@ cmake-build-*/
 core
 *.log
 vgcore.*
+
+node_modules/
