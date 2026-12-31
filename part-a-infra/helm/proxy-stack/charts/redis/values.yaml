@@ -1,0 +1,12 @@
+global:
+  project: ic7602-p1
+
+replicas: 1
+image:
+  repository: redis
+  tag: "7-alpine"
+service:
+  type: ClusterIP
+  port: 6379
+  targetPort: 6379
+password: ""

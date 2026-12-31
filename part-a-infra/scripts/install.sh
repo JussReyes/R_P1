@@ -8,12 +8,10 @@ RELEASE_NAME="${RELEASE_NAME:-proxy-stack}"
 NAMESPACE="${NAMESPACE:-ic7602-p1}"
 
 if ! command -v helm >/dev/null 2>&1; then
-  echo "Error: 'helm' no está instalado o no está en el PATH." >&2
   exit 1
 fi
 
 if ! command -v kubectl >/dev/null 2>&1; then
-  echo "Error: 'kubectl' no está instalado o no está en el PATH." >&2
   exit 1
 fi
 

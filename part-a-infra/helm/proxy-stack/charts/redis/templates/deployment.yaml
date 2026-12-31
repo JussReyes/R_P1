@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: redis
+    project: {{ .Values.global.project }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+        project: {{ .Values.global.project }}
+    spec:
+      containers:
+      - name: redis
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        {{- if .Values.password }}
+        args:
+          - "--requirepass"
+          - {{ .Values.password | quote }}
+        {{- end }}
+        ports:
+          - name: tcp-cache
+            containerPort: {{ .Values.service.targetPort }}
+        readinessProbe:
+          tcpSocket:
+            port: {{ .Values.service.targetPort }}
+          initialDelaySeconds: 2
+          periodSeconds: 5
