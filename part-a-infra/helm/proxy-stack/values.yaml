@@ -50,7 +50,7 @@ reverse-proxy:
     CACHE_ALGORITHM: "LRU"
     CACHE_TTL_SECONDS: "60"
     APIKEY_PROTECTED_ROUTES: "/api/private"
-    UPSTREAM_ROUTES: "/api=http://test-api:8080;/web=http://test-web:80;/ext=[http://example.com](http://example.com)"
+    UPSTREAM_ROUTES: "/api=http://test-api:8080;/web=http://test-web:80;/ext=http://example.com"
     CACHE_HEADER_NAME: "X-Cache"
     LOGIN_PATH: "/login"
     LOGIN_PROTECTED_ROUTES: "/web/protected"
